@@ -1,0 +1,15 @@
+services:
+  ble-scanner:
+    command:
+    - /app/bricks/ble-scanner/scanner.py
+    entrypoint:
+    - /usr/local/bin/python
+    environment:
+      PYTHONPATH: /opt/ble-site
+      SCION_DATA_DIR: /app/data
+    image: ghcr.io/arduino/app-bricks/python-apps-base:0.13.2
+    restart: unless-stopped
+    volumes:
+    - /home/arduino/ArduinoApps/scion-ble-radar:/app
+    - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+    - /home/arduino/ble-env/lib/python3.13/site-packages:/opt/ble-site:ro
