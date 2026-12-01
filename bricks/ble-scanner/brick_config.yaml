@@ -1,0 +1,3 @@
+id: ble-scanner
+name: SCION BLE Scanner
+description: Background BLE advertising scanner with access to the host Bluetooth adapter.
