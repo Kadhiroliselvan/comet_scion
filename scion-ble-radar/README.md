@@ -1,39 +1,99 @@
-# 📡 SCION BLE Radar
+# SCION BLE Radar
 
-A single-page BLE radar dashboard for the Arduino UNO Q. It runs entirely in a
-browser at **http://localhost:7000** — no monitor, desktop session, X server or
-external display is required.
+A single-page Bluetooth Low Energy radar dashboard for the Arduino UNO Q.
+It uses the board's Bluetooth adapter to observe BLE advertising packets and
+shows the active devices in a browser at `http://localhost:7000`. It does not
+require an external monitor or X server.
 
-## How it works
+This project is a **device-proximity visualization**, not a people-counting or
+direction-finding system.
 
-- The `arduino:web_ui` Brick serves `assets/index.html` plus its CSS/JS on port 7000.
-- A local `ble-scanner` Brick runs a small background container that uses Bleak
-  and the host Bluetooth D-Bus socket to listen for BLE advertising packets.
-  It never connects to devices and does not use Wi-Fi.
-- The scanner publishes snapshots to `data/ble_snapshot.json`. The Python app
-  reads that file and exposes REST APIs used by the page.
+## Architecture
+
+| Component | Purpose |
+| --- | --- |
+| `app.yaml` | Registers the Web UI and BLE scanner Bricks |
+| `python/main.py` | Hosts the REST API and serves dashboard settings |
+| `bricks/ble-scanner/scanner.py` | Uses Bleak/BlueZ to scan BLE advertisements |
+| `bricks/ble-scanner/brick_compose.yaml` | Shares D-Bus and app data with the scanner container |
+| `assets/` | HTML, CSS, and JavaScript dashboard |
+
+The scanner writes `data/ble_snapshot.json`. The Web UI reads control settings
+from `data/ble_control.json`, and `python/main.py` exposes `/api/devices`,
+`/api/status`, and configuration endpoints. The dashboard polls the API every
+500 ms.
+
+The scanner is passive: it does not pair or connect to devices. It uses active
+BLE scanning mode, which requests additional advertisement data when supported.
+
+## Requirements
+
+- Arduino UNO Q running Arduino App Lab/App CLI.
+- A host Bluetooth adapter managed by BlueZ.
+- An installed `bleak` plus D-Bus Python environment, as described by
+  `bricks/ble-scanner/brick_compose.yaml`.
+- Local network access to the UNO Q if browsing from another machine.
+
+The configured container image and host D-Bus socket are the expected runtime
+setup. Bluetooth must be powered on.
 
 ## Run
+
+From the UNO Q, start the App:
 
 ```bash
 arduino-app-cli app start ~/ArduinoApps/scion-ble-radar
 ```
 
-Then open <http://localhost:7000> in any browser on the board (or
-`http://<board-ip>:7000` from another device on the same network).
+Open:
 
-## Controls
+```text
+http://localhost:7000
+```
 
-- **START / STOP SCANNING** — controls the background scanner.
-- **CLEAR HISTORY** — forgets devices currently in the rolling history window.
-- **PAUSE RADAR** — freezes the sweep animation only.
-- **TX POWER / PATH-LOSS N / RANGE** — tune the approximate distance model.
-- **CALIBRATE TX** — derive TX power from a known distance and measured RSSI.
+For another device on the same network, use `http://<board-ip>:7000`.
 
-## Important limitations
+## Dashboard controls
 
-- One Bluetooth receiver cannot measure direction. Dot bearings are stable,
-  illustrative angles derived from the device address, **not** measurements.
-- Distances are approximate RSSI estimates; reflections, antenna orientation,
-  human bodies and device transmit power can change them dramatically.
-- Bluetooth addresses may be randomized, so address counts are **not** people counts.
+- **Start / Stop Scanning**: enable or disable BLE discovery.
+- **Clear History**: reset the current session's device history.
+- **Pause Radar**: freeze only the visual sweep animation.
+- **TX Power**: set the expected RSSI at 1 metre.
+- **Path-Loss N**: tune the indoor path-loss model.
+- **Range**: set the outer radar ring in metres.
+- **Calibrate TX**: derive TX power from a known distance and measured RSSI.
+
+The RSSI window and active/history durations can also be configured from the
+dashboard API.
+
+## API summary
+
+- `GET /api/devices` - latest devices and scanner snapshot.
+- `GET /api/status` - scanner state, adapter state, statistics, and configuration.
+- `POST /api/scan/start` - start scanning.
+- `POST /api/scan/stop` - stop scanning.
+- `POST /api/history/clear` - clear historical observations.
+- `POST /api/config` - update the RSSI and history settings.
+- `POST /api/calibrate` - calculate TX power from known-distance measurements.
+
+## Measurement limitations
+
+- One receiver measures RSSI, not direction or true position.
+- Dot bearings are deterministic, illustrative hashes of the BLE address.
+- Distance uses the log-distance path-loss equation. Furniture, people,
+  reflections, antenna orientation, and transmit power affect the result.
+- BLE devices can rotate addresses. The address count is **not** a person
+  count and is not a stable identity.
+- The dashboard shows observations, not verified occupancy or intent.
+
+## Troubleshooting
+
+- If the scanner reports an error or the adapter is off, verify Bluetooth
+  power and BlueZ permissions.
+- If no devices appear, confirm that nearby BLE devices are advertising.
+- If every distance appears the same or too large, calibrate TX power at a
+  known distance and adjust the path-loss exponent.
+- If old devices remain visible, reduce the history window or use
+  **Clear History**.
+
+See the repository-level overview: [../README.md](../README.md).

@@ -15,8 +15,12 @@ import sys
 import threading
 import time
 
-from rssi.rssi_demo import (read_rssi_linux, detect_wifi_iface,
-                            detect_gateway, _traffic_generator)
+try:
+    from rssi.rssi_demo import (read_rssi_linux, detect_wifi_iface,
+                                detect_gateway, _traffic_generator)
+except ImportError:
+    from rssi_demo import (read_rssi_linux, detect_wifi_iface,
+                           detect_gateway, _traffic_generator)
 
 
 # Sequenza: (testo a schermo, secondi, etichetta nel CSV)
