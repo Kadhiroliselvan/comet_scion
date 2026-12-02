@@ -1,0 +1,19 @@
+services:
+  ble-scanner:
+    image: ghcr.io/arduino/app-bricks/python-apps-base:0.13.2
+    entrypoint:
+      - /usr/local/bin/python
+    command:
+      - /app/bricks/ble-scanner/scanner.py
+    volumes:
+      # Share the app directory with the Web UI container so the scanner can
+      # publish snapshots and read start/stop/calibration commands.
+      - /home/arduino/ArduinoApps/scion-ble-radar:/app
+      # Bleak on Linux talks to BlueZ over the host system D-Bus socket.
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+      # Reuse the host venv that already contains bleak + dbus-fast (aarch64, CPython 3.13).
+      - /home/arduino/ble-env/lib/python3.13/site-packages:/opt/ble-site:ro
+    environment:
+      PYTHONPATH: /opt/ble-site
+      SCION_DATA_DIR: /app/data
+    restart: unless-stopped
