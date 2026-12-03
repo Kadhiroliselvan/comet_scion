@@ -2,27 +2,33 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""SCION BLE Radar - single-page web dashboard served on http://<board>:7000.
+"""SCION BLE Radar - standalone laptop dashboard at http://localhost:7000.
 
-The radar UI is pure HTML/CSS/JS in assets/. This Python entry point only reads
-the snapshot published by the ble-scanner brick and exposes small REST APIs used
-by the page. No display, Tkinter or X server is involved.
+The local FastAPI server hosts the dashboard and runs the BLE scanner as a
+background task. No Arduino App Lab, external display, or X server is needed.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncGenerator
 
-from fastapi import Body
-from arduino.app_bricks.web_ui import WebUI
-from arduino.app_utils import App
+import uvicorn
+from fastapi import Body, FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
-DATA_DIR = Path(os.environ.get("SCION_DATA_DIR", "/app/data"))
+from .ble_scanner import run as run_scanner
+
+PROJECT_DIR = Path(__file__).resolve().parents[1]
+ASSETS_DIR = PROJECT_DIR / "assets"
+DATA_DIR = Path(os.environ.get("SCION_DATA_DIR", str(PROJECT_DIR / "data")))
 CONTROL_FILE = DATA_DIR / "ble_control.json"
 SNAPSHOT_FILE = DATA_DIR / "ble_snapshot.json"
 
@@ -114,17 +120,38 @@ def read_snapshot() -> dict[str, Any]:
     return payload
 
 
-# Make sure the scanner sees a valid control file on first start.
-if not CONTROL_FILE.exists():
-    atomic_write_json(CONTROL_FILE, dict(DEFAULT_CONTROL))
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not CONTROL_FILE.exists():
+        atomic_write_json(CONTROL_FILE, dict(DEFAULT_CONTROL))
+    scanner_task = asyncio.create_task(run_scanner())
+    try:
+        yield
+    finally:
+        scanner_task.cancel()
+        try:
+            await scanner_task
+        except asyncio.CancelledError:
+            pass
 
-ui = WebUI()
+
+app = FastAPI(title="SCION BLE Radar", lifespan=lifespan)
+app.mount("/css", StaticFiles(directory=ASSETS_DIR / "css"), name="css")
+app.mount("/js", StaticFiles(directory=ASSETS_DIR / "js"), name="js")
 
 
+@app.get("/", include_in_schema=False)
+def dashboard() -> FileResponse:
+    return FileResponse(ASSETS_DIR / "index.html")
+
+
+@app.get("/api/devices")
 def api_devices() -> dict[str, Any]:
     return read_snapshot()
 
 
+@app.get("/api/status")
 def api_status() -> dict[str, Any]:
     payload = read_snapshot()
     return {
@@ -137,21 +164,25 @@ def api_status() -> dict[str, Any]:
     }
 
 
+@app.post("/api/scan/start")
 def api_scan_start() -> dict[str, Any]:
     update_control({"running": True})
     return {"ok": True, "scanner": read_snapshot()["scanner"]}
 
 
+@app.post("/api/scan/stop")
 def api_scan_stop() -> dict[str, Any]:
     update_control({"running": False})
     return {"ok": True, "scanner": read_snapshot()["scanner"]}
 
 
+@app.post("/api/history/clear")
 def api_history_clear() -> dict[str, Any]:
     update_control({"clear": time.time()})
     return {"ok": True, "stats": read_snapshot()["stats"]}
 
 
+@app.post("/api/config")
 def api_config(body: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
     body = body or {}
     allowed = (
@@ -165,6 +196,7 @@ def api_config(body: dict[str, Any] | None = Body(default=None)) -> dict[str, An
     return {"ok": True, "config": cfg}
 
 
+@app.post("/api/calibrate")
 def api_calibrate(body: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
     body = body or {}
     tx: float | None = None
@@ -183,13 +215,6 @@ def api_calibrate(body: dict[str, Any] | None = Body(default=None)) -> dict[str,
     return {"ok": True, "config": cfg}
 
 
-ui.expose_api("GET", "/api/devices", api_devices)
-ui.expose_api("GET", "/api/status", api_status)
-ui.expose_api("POST", "/api/scan/start", api_scan_start)
-ui.expose_api("POST", "/api/scan/stop", api_scan_stop)
-ui.expose_api("POST", "/api/history/clear", api_history_clear)
-ui.expose_api("POST", "/api/config", api_config)
-ui.expose_api("POST", "/api/calibrate", api_calibrate)
-
-print("SCION BLE Radar dashboard ready at http://localhost:7000")
-App.run()
+if __name__ == "__main__":
+    print("SCION BLE Radar dashboard: http://localhost:7000")
+    uvicorn.run(app, host="127.0.0.1", port=7000)

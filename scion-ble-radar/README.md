@@ -1,57 +1,70 @@
 # SCION BLE Radar
 
-A single-page Bluetooth Low Energy radar dashboard for the Arduino UNO Q.
-It uses the board's Bluetooth adapter to observe BLE advertising packets and
-shows the active devices in a browser at `http://localhost:7000`. It does not
-require an external monitor or X server.
+A standalone Python Bluetooth Low Energy (BLE) radar dashboard. It scans for
+nearby BLE advertisements using your laptop's Bluetooth adapter and serves the
+dashboard locally at `http://localhost:7000`. Arduino hardware and Arduino App
+Lab are not required.
 
 This project is a **device-proximity visualization**, not a people-counting or
 direction-finding system.
+
+## Requirements
+
+- Python 3.10 or newer.
+- A Bluetooth adapter with BLE support, enabled on the laptop.
+- Windows, macOS, or Linux. The operating system may ask you to allow Bluetooth
+  or location access for scanning.
+
+## Run on Windows
+
+Open PowerShell in the project folder and run:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m python.main
+```
+
+If PowerShell blocks virtual-environment activation, run the app with the venv
+interpreter directly instead:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m python.main
+```
+
+Then open `http://localhost:7000`. Stop the server with **Ctrl+C**.
+
+### macOS or Linux
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m python.main
+```
+
+On Linux, BLE scanning requires BlueZ and permission to access the Bluetooth
+adapter. No Arduino containers or D-Bus mount configuration is used by this
+standalone application.
 
 ## Architecture
 
 | Component | Purpose |
 | --- | --- |
-| `app.yaml` | Registers the Web UI and BLE scanner Bricks |
-| `python/main.py` | Hosts the REST API and serves dashboard settings |
-| `bricks/ble-scanner/scanner.py` | Uses Bleak/BlueZ to scan BLE advertisements |
-| `bricks/ble-scanner/brick_compose.yaml` | Shares D-Bus and app data with the scanner container |
+| `python/main.py` | Hosts the local API and serves the dashboard |
+| `python/ble_scanner.py` | Scans BLE advertisements with Bleak |
 | `assets/` | HTML, CSS, and JavaScript dashboard |
+| `requirements.txt` | Python runtime dependencies |
 
-The scanner writes `data/ble_snapshot.json`. The Web UI reads control settings
-from `data/ble_control.json`, and `python/main.py` exposes `/api/devices`,
-`/api/status`, and configuration endpoints. The dashboard polls the API every
-500 ms.
+The scanner and dashboard run together in one Python process. Runtime state is
+stored in `data/ble_snapshot.json` and `data/ble_control.json`; the dashboard
+polls the API every 500 ms. Set `SCION_DATA_DIR` to use a different data folder.
 
-The scanner is passive: it does not pair or connect to devices. It uses active
-BLE scanning mode, which requests additional advertisement data when supported.
-
-## Requirements
-
-- Arduino UNO Q running Arduino App Lab/App CLI.
-- A host Bluetooth adapter managed by BlueZ.
-- An installed `bleak` plus D-Bus Python environment, as described by
-  `bricks/ble-scanner/brick_compose.yaml`.
-- Local network access to the UNO Q if browsing from another machine.
-
-The configured container image and host D-Bus socket are the expected runtime
-setup. Bluetooth must be powered on.
-
-## Run
-
-From the UNO Q, start the App:
-
-```bash
-arduino-app-cli app start ~/ArduinoApps/scion-ble-radar
-```
-
-Open:
-
-```text
-http://localhost:7000
-```
-
-For another device on the same network, use `http://<board-ip>:7000`.
+Scanning does not pair with or connect to devices. It listens for BLE
+advertisements in active scanning mode, which may request additional
+advertisement data when supported.
 
 ## Dashboard controls
 
@@ -88,12 +101,11 @@ dashboard API.
 
 ## Troubleshooting
 
-- If the scanner reports an error or the adapter is off, verify Bluetooth
-  power and BlueZ permissions.
+- If the scanner reports an error or the adapter is off, enable Bluetooth and
+  allow the app's Bluetooth/location permissions. On Linux, also check BlueZ
+  permissions.
 - If no devices appear, confirm that nearby BLE devices are advertising.
 - If every distance appears the same or too large, calibrate TX power at a
   known distance and adjust the path-loss exponent.
 - If old devices remain visible, reduce the history window or use
   **Clear History**.
-
-See the repository-level overview: [../README.md](../README.md).

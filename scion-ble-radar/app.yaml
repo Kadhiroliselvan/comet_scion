@@ -1,8 +1,0 @@
-name: SCION BLE Radar
-icon: 📡
-description: Single-page BLE radar dashboard on http://localhost:7000 - no external display needed.
-ports: []
-
-bricks:
-  - arduino:web_ui
-  - ble-scanner

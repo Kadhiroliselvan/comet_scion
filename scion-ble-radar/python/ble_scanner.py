@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""SCION BLE scanner service.
-
-Runs Bleak on the host Bluetooth adapter and publishes a JSON snapshot into the
-Arduino App's data/ folder. The Web UI container reads that file and exposes it
-through REST APIs. No X display, Tkinter or browser-side Bluetooth is needed.
-"""
+"""SCION BLE scanner service using the laptop's Bluetooth adapter."""
 
 from __future__ import annotations
 
@@ -13,15 +8,14 @@ import hashlib
 import json
 import math
 import os
-import signal
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 from bleak import BleakScanner
 
-DATA_DIR = Path(os.environ.get("SCION_DATA_DIR", "/app/data"))
+PROJECT_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = Path(os.environ.get("SCION_DATA_DIR", str(PROJECT_DIR / "data")))
 CONTROL_FILE = DATA_DIR / "ble_control.json"
 SNAPSHOT_FILE = DATA_DIR / "ble_snapshot.json"
 
@@ -98,20 +92,6 @@ def estimate_distance(rssi: float | None, tx_power: float, path_loss: float) -> 
     rssi = clamp(rssi, -100.0, -30.0)
     exponent = clamp((tx_power - rssi) / (10.0 * path_loss), -3.0, 2.0)
     return min(10.0**exponent, 999.0)
-
-
-def probe_adapter() -> str:
-    try:
-        result = subprocess.run(
-            ["bluetoothctl", "show"], capture_output=True, text=True, timeout=4
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    if "Powered: yes" in result.stdout:
-        return "ready"
-    if "Powered: no" in result.stdout:
-        return "off"
-    return "unknown"
 
 
 class DeviceRecord:
@@ -280,68 +260,53 @@ class ScannerService:
 async def run() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     service = ScannerService()
-    stop_event = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, stop_event.set)
-        except NotImplementedError:
-            pass
-
-    threading_probe = asyncio.create_task(asyncio.to_thread(probe_adapter))
-    service.adapter = await threading_probe
 
     ble_scanner: BleakScanner | None = None
     last_clear = float(load_control()["clear"])
     atomic_write_json(SNAPSHOT_FILE, service.snapshot(load_control()))
 
-    while not stop_event.is_set():
-        cfg = load_control()
-        service.rssi_window = int(cfg["rssi_window"])
-        if cfg["clear"] > last_clear:
-            service.clear()
-            last_clear = cfg["clear"]
+    try:
+        while True:
+            cfg = load_control()
+            service.rssi_window = int(cfg["rssi_window"])
+            if cfg["clear"] > last_clear:
+                service.clear()
+                last_clear = cfg["clear"]
 
-        if cfg["running"] and ble_scanner is None:
-            try:
-                ble_scanner = BleakScanner(
-                    detection_callback=service.on_advertisement,
-                    scanning_mode="active",
-                )
-                await ble_scanner.start()
-                service.running_since = time.time()
-                service.state = "RUNNING"
-                service.error = ""
-                service.adapter = "ready"
-            except Exception as exc:
+            if cfg["running"] and ble_scanner is None:
+                try:
+                    ble_scanner = BleakScanner(
+                        detection_callback=service.on_advertisement,
+                        scanning_mode="active",
+                    )
+                    await ble_scanner.start()
+                    service.running_since = time.time()
+                    service.state = "RUNNING"
+                    service.error = ""
+                    service.adapter = "ready"
+                except Exception as exc:
+                    ble_scanner = None
+                    service.state = "ERROR"
+                    service.error = str(exc) or exc.__class__.__name__
+                    await asyncio.sleep(1.0)
+            elif not cfg["running"] and ble_scanner is not None:
+                try:
+                    await ble_scanner.stop()
+                except Exception as exc:
+                    service.error = str(exc) or exc.__class__.__name__
                 ble_scanner = None
-                service.state = "ERROR"
-                service.error = str(exc) or exc.__class__.__name__
-                await asyncio.sleep(1.0)
-        elif not cfg["running"] and ble_scanner is not None:
-            try:
-                await ble_scanner.stop()
-            except Exception as exc:
-                service.error = str(exc) or exc.__class__.__name__
-            ble_scanner = None
-            if service.running_since is not None:
-                service.uptime_total += max(0.0, time.time() - service.running_since)
-                service.running_since = None
-            service.state = "STOPPED"
-        elif not cfg["running"] and service.state not in ("STOPPED", "ERROR"):
-            service.state = "STOPPED"
+                if service.running_since is not None:
+                    service.uptime_total += max(0.0, time.time() - service.running_since)
+                    service.running_since = None
+                service.state = "STOPPED"
+            elif not cfg["running"] and service.state not in ("STOPPED", "ERROR"):
+                service.state = "STOPPED"
 
-        atomic_write_json(SNAPSHOT_FILE, service.snapshot(cfg))
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=0.5)
-        except asyncio.TimeoutError:
-            pass
-
-    if ble_scanner is not None:
-        try:
+            atomic_write_json(SNAPSHOT_FILE, service.snapshot(cfg))
+            await asyncio.sleep(0.5)
+    finally:
+        if ble_scanner is not None:
             await ble_scanner.stop()
-        except Exception:
-            pass
 
 
 if __name__ == "__main__":
